@@ -68,7 +68,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     answer = ""
     turns = 1
     while response.stop_reason == "tool_use" and turns < MAX_TOOL_CALLS:
-        messages.append({"role": "assistant", "content": text_of(response)})
+        messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results(response)})
         answer = text_of(response)
         response = client.messages.create(
@@ -77,7 +77,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
         )
         turns += 1
 
-    return answer
+    return text_of(response)
 
 
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
@@ -104,7 +104,7 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
             ),
             "input_schema": {
                 "type": "object",
-                "properties": {"pnr": {"type": "string"}, "last_name": {"type": "string"}},
+                "properties": {"pnr": {"type": "string" , "description": "The Confirmation code of the booking"}, "last_name": {"type": "string"}},
                 "required": ["pnr", "last_name"],
             },
         },
@@ -113,23 +113,31 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
             "description": (
                 "Look up a Larkspur or Larkspur Link flight's current OpsFeed status for "
                 "one local date: status, delay minutes, and cause. Use this before telling "
-                "a customer anything about a flight's timing; never state it from memory."
+                "a customer anything about a flight's timing; never state it from memory. "
+                "The date format is YYYY-MM-DD and it comes from booking's segment returned by lookup_booking."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": (
+                "Search Larkspur for open seats on the same route and cabin as the customer's disrupted segment, "
+                "sized for everyone on the booking, excluding the disrupted flight. Takes only the PNR: "
+                "the segment and party size are looked up from the booking, so don't supply them. "
+                "Returns only the list of options with the enough seats of the party, each with an option_id and date, and the options that are dropped "
+                "due to lack of seats are listed under excluded. Pass an option_id to hold_seat to hold it, "
+                "or to check_policy as chosen_option_id. Call it when the customer needs another flight. An unknown PNR returns an error."
+            ),
             "input_schema": {
                 "type": "object",
-                "properties": {"pnr": {"type": "string"}},
+                "properties": {"pnr": {"type": "string" , "description": "The Confirmation code of the booking"}},
                 "required": ["pnr"],
             },
         },
