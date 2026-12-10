@@ -1,8 +1,8 @@
 # ACCOUNT.md
 
-Account:
-Workflow:
-Date:
+Account: Larkspur Airlines
+Workflow: A passenger whose flight is delayed or cancelled starts a chat with their PNR and last name; the agent reads the booking, flight status, policy row and open seats, may hold a seat, and hands refunds, booking requests, abuse and legal threats to a human, who also owns the final Confirm.
+Date: 2026-12-17
 
 Three lines, and nobody can write them for you.
 
