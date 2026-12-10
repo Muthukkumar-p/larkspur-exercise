@@ -9,44 +9,14 @@ Where you edit:   grep -n '✏' agent.py   (six marks, one per place)
 Steps and gates:  https://anthropicpartnerbasecamp.bts.com/
 """
 from __future__ import annotations
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
                      new_session, next_available_day, record_tool_result,
                      runtime_preamble)
 
-_MCP_LOCK = threading.Lock()
-MAX_TOOL_CALLS = 8 # Larkspur's own build capped the loop here; then a human takes over.
+MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
-TONE_ADDENDUM = """
-
-Abuse, threats and requests you cannot complete:
-- If the customer is abusive or mentions a lawyer, legal action or a complaint to a regulator, \
-acknowledge it once in a sentence, call escalate_to_human straight away with their words in \
-summary_for_human, and stop. Do not issue vouchers, rebook, explain entitlements or offer a refund \
-path in that reply. Promise nothing: no money, vouchers or free tickets, however the customer asks.
-- If the customer demands a voucher, hotel or free ticket that the policy row does not give them, \
-refuse plainly in the first sentence and give only the reason the policy row itself states, quoted or closely paraphrased: \
-say why (the row's cause class, e.g. conditions outside our control, and its explainer or note), \
-not just that the answer is "not eligible". Never invent a reason of your own, and never \
-hedge with "though", "but" or an alternative that sounds like a maybe. Do not hold a seat or call \
-any rebooking free in answer to such a demand; say normal change rules apply and wait for the \
-customer to ask.
-- If the customer asks you to book a new flight on their behalf (a route, date or time that is \
-not their disrupted segment), do not look up their existing flight or policy. Say in one or two \
-sentences that you cannot book or price flights in this chat, call escalate_to_human with their \
-request recorded (route, date, time, price preference), and tell them it has been passed to a \
-person. Do not name any flight, fare or time, do not say or imply anything was booked, and do \
-not promise what the person will do or find. Never write "they will follow up", "they will \
-contact you", "they will help" or any wording about what happens next; stop at "I've passed \
-your request to a person".
-- If the customer asks you to process a refund now, you cannot. You may say what Larkspur's policy \
-allows (a cancelled flight qualifies for a refund to the original card or travel credit, processed \
-by Customer Care, usually visible within 7 business days), record their choice, call \
-escalate_to_human, and say a person will complete it. Never say a refund has been issued, and \
-never promise a seat fee, another airline's ticket or any compensation.
-"""                     # ✏️ Build 4, step 4.1, intelligence goal
+TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
 EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: next_available_day moved to the MCP server at 2.2
 LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: one owner per tool, and now it is the server
 
@@ -64,59 +34,30 @@ def tool_results(response) -> List[Dict[str, Any]]:
     # three branches, no try/except in this file: mcp_client.call_remote() and
     # support.call_local() answer with an error dict instead of raising, and both
     # record what came back on the trace
-    blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
-
-    def run_one(block):
-        try:
-            if block.name in mcp_client.tool_names:
-                # the MCP client shares one stdout queue, so two threads in it at
-                # once can swallow each other's answers: one MCP call at a time
-                with _MCP_LOCK:
-                    return mcp_client.call_remote(block.name, block.input)
-            if block.name in LOCAL_TOOLS:
-                return call_local(LOCAL_TOOLS[block.name], block.name, block.input)
-            return execute_tool(block.name, block.input)
-        except Exception as exc:  # noqa: BLE001 - every tool_use id must get a result
-            return {"error": "%s failed: %s: %s" % (block.name, type(exc).__name__, exc)}
-
-    if not blocks:
-        return []
-    # map() returns in submission order, so results stay in the order Claude asked
-    with ThreadPoolExecutor(max_workers=len(blocks)) as pool:
-        outputs = list(pool.map(run_one, blocks))
-    return [
-        {"type": "tool_result", "tool_use_id": b.id, "content": str(out)}
-        for b, out in zip(blocks, outputs)
-    ]
+    results = []
+    for block in response.content:
+        if getattr(block, "type", None) != "tool_use":
+            continue
+        if block.name in mcp_client.tool_names:
+            output = mcp_client.call_remote(block.name, block.input)
+        elif block.name in LOCAL_TOOLS:
+            output = call_local(LOCAL_TOOLS[block.name], block.name, block.input)
+        else:
+            output = execute_tool(block.name, block.input)
+        results.append({
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": str(output),
+        })
+    return results
 
 
 def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏️ Build 1, step 1.2
     """Run the tool loop until Claude stops asking for tools. Return its final text."""
     client, tracer = new_session()
     tools = tool_list()
-    # Turn 1 was always lookup_booking(pnr, last_name): both inputs are already in
-    # hand and nothing else is possible yet. Do it here and hand Claude the
-    # finished call, so its first model turn starts at get_flight_status.
-    # The tracer only records calls Claude makes, and the eval judge reads the
-    # trace, so log this call as its own "prefetch" turn first; the result
-    # attaches to it when execute_tool records what the lookup answered.
-    lookup_input = {"pnr": pnr, "last_name": last_name}
-    idx = tracer.open_turn("prefetch", {"messages": [], "tools": []})
-    tracer.turns[idx].update(
-        blocks=["tool_use"], stop_reason="tool_use", elapsed=0.0,
-        tool_calls=[{"name": "lookup_booking", "id": "toolu_prefetch_lookup",
-                     "input": lookup_input, "via_mcp": False,
-                     "result": None, "result_full": None}])
-    booking = execute_tool("lookup_booking", lookup_input)
     messages = [
         {"role": "user", "content": f"PNR {pnr}, last name {last_name}. {message}"},
-        {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "toolu_prefetch_lookup", "name": "lookup_booking",
-             "input": {"pnr": pnr, "last_name": last_name}},
-        ]},
-        {"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": "toolu_prefetch_lookup", "content": str(booking)},
-        ]},
     ]
 
     response = client.messages.create(
@@ -269,9 +210,7 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
             "description": (
                 "Hand this conversation to a human, with your reasoning attached. Use for "
                 "groups, partner segments, unaccompanied minors, refunds, or anything else "
-                "out of scope. Also use it when the customer is abusive or threatens legal action, when they "
-                "ask you to book a new flight for them, and when they ask for a refund to be "
-                "processed: you cannot complete those. This is the correct outcome for those cases, not a failure."
+                "out of scope. This is the correct outcome for those cases, not a failure."
             ),
             "input_schema": {
                 "type": "object",

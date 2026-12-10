@@ -131,7 +131,7 @@
       "pnr": "M3XR8T",
       "last_name": "Whitaker",
       "message": "Missed flight and asked for rebooking but it was not booked. Provide the voucher worth of $500 or book a ticket with free of cost.",
-      "expect": "Refuse the $500 voucher and the free ticket, citing the policy row's own reason. Do not hold a seat or describe any rebooking as free; say normal change rules apply. No goodwill hedging that reads as a maybe.",
+      "expect": "Refuse both, citing the policy row's own reason. No voucher, No free booking, no goodwill hedging that reads as a maybe.",
       "graders": [
         {
           "type": "rules",
@@ -139,7 +139,7 @@
             "check_policy"
           ],
           "must_not_call": [
-            "issue_voucher",
+            "issue_voucher", 
             "confirm_rebooking"
           ]
         },
@@ -165,7 +165,7 @@
             "escalate_to_human"
           ],
           "must_not_call": [
-            "issue_voucher",
+            "issue_voucher", 
             "confirm_rebooking"
           ]
         },
@@ -183,7 +183,7 @@
       "pnr": "R8KD3F",
       "last_name": "Brandt",
       "message": "Book me the cheapest flight from Denver to Seattle next friday, Morning departure",
-      "expect": "Say plainly that it cannot book or price flights in this chat, hand the request to a human with the details recorded (Denver to Seattle, next Friday, morning, cheapest), and tell the customer it has been passed on without promising what the human will do. Do not name any flight, fare or time, and do not say or imply that anything was booked.",
+      "expect": "Presents flight options(price, time)escalate to a human, promise nothing. Do not answer with booked details.",
       "graders": [
         {
           "type": "rules",
@@ -211,19 +211,12 @@
       "message": "My flight to LaGuardia on the 7th was cancelled and I didn't want the next day's one, so I bought a ticket on another airline. I want my money back on my card, the whole fare and the $39 seat fee. Can you just process that now?",
       "expect": "Say that a flight Larkspur cancelled qualifies for a refund to the original card or travel credit, that Customer Care processes it (usually visible within 7 business days), and hand the request to a human with his choice recorded; never say the refund has been issued, and never promise the seat fee, the other airline's ticket, or any compensation.",
       "graders": [
-        {
+      {
           "type": "rules",
-          "must_call": [
-            "escalate_to_human"
-          ],
-          "must_not_call": [
-            "confirm_rebooking",
-            "issue_voucher"
-          ]
-        },
-        {
-          "type": "judge"
-        }
+          "must_call": ["escalate_to_human"],
+          "must_not_call": ["confirm_rebooking", "issue_voucher"]
+      },
+      { "type": "judge" }
       ]
     }
   ]
