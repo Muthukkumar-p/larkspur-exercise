@@ -9,6 +9,7 @@ Where you edit:   grep -n '✏' agent.py   (six marks, one per place)
 Steps and gates:  https://anthropicpartnerbasecamp.bts.com/
 """
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
                      new_session, next_available_day, record_tool_result,
@@ -34,22 +35,31 @@ def tool_results(response) -> List[Dict[str, Any]]:
     # three branches, no try/except in this file: mcp_client.call_remote() and
     # support.call_local() answer with an error dict instead of raising, and both
     # record what came back on the trace
-    results = []
-    for block in response.content:
-        if getattr(block, "type", None) != "tool_use":
-            continue
+    blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
+
+    def run_one(block):
         if block.name in mcp_client.tool_names:
-            output = mcp_client.call_remote(block.name, block.input)
-        elif block.name in LOCAL_TOOLS:
-            output = call_local(LOCAL_TOOLS[block.name], block.name, block.input)
-        else:
-            output = execute_tool(block.name, block.input)
-        results.append({
-            "type": "tool_result",
-            "tool_use_id": block.id,
-            "content": str(output),
-        })
-    return results
+            return mcp_client.call_remote(block.name, block.input)
+        if block.name in LOCAL_TOOLS:
+            return call_local(LOCAL_TOOLS[block.name], block.name, block.input)
+        return execute_tool(block.name, block.input)
+
+    # Speed lever: tools Claude asked for in one turn are independent, so run them
+    # at the same time. MCP calls stay one at a time on this thread: the stdio client
+    # shares one reader queue and drops any reply that isn't the id it is waiting for.
+    outputs = {}
+    with ThreadPoolExecutor(max_workers=max(1, len(blocks))) as pool:
+        futures = {b.id: pool.submit(run_one, b) for b in blocks
+                   if b.name not in mcp_client.tool_names}
+        for b in blocks:
+            if b.name in mcp_client.tool_names:
+                outputs[b.id] = run_one(b)
+        for block_id, future in futures.items():
+            outputs[block_id] = future.result()
+
+    # results go back in the same order as the tool_use blocks, whatever finished first
+    return [{"type": "tool_result", "tool_use_id": b.id, "content": str(outputs[b.id])}
+            for b in blocks]
 
 
 def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏️ Build 1, step 1.2
